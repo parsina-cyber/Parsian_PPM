@@ -1,3 +1,4 @@
+import {identifier,installMachines} from './machines.js';
 import {installFinance} from './finance.js';
 import {weeklyTracker} from './weekly.js';
 import { records, SOURCES, TONNAGES, validateSource } from './records.js';
@@ -50,7 +51,7 @@ export function createWorkflow(db) {
   function publicCustomer(u, c) {
     if (u.role !== 'technical') return c;
     const { id, code, name, phone, messengerNumber, messengerType, address, position, industry, product, salesId, technicalId, stage, technicalRequest } = c;
-    return { company:c.company, id, code, name, phone, messengerNumber, messengerType, address, position, industry, product, salesId, technicalId, stage, technicalRequest,
+    return { readiness:c.readiness,company:c.company, id, code, name, phone, messengerNumber, messengerType, address, position, industry, product, salesId, technicalId, stage, technicalRequest,
       devices: (c.devices || []).map(({ name, tonnage, technicalFeatures }) => ({ name, tonnage, technicalFeatures })) };
   }
   function dataFor(u) {
@@ -62,6 +63,7 @@ export function createWorkflow(db) {
   }
   function registration(b, old = {}, buyerId) {
     const c = { ...old, name: text(b.name ?? old.name, 150), phone: phone(b.phone ?? old.phone), registrationNotes: text(b.registrationNotes ?? old.registrationNotes, 10000) };
+    c.firstContact=date(b.firstContact||old.firstContact||today());
     if (!c.name || !/^\+?\d{7,15}$/.test(c.phone)) fail('نام و شماره تماس معتبر الزامی است.');
     if (old.id) {
       if (b.salesId !== undefined && Number(b.salesId) !== old.salesId) fail('کارشناس فروش متقاضی خرید پس از ثبت قابل تغییر نیست.', 409);
@@ -83,7 +85,7 @@ export function createWorkflow(db) {
     return transaction(() => createLead(u,b));
   }
   function createLead(u,b,buyerId) {
-      const c = { ...registration(b,{},buyerId), ...(buyerId?{buyerId,company:b.company,position:b.position,source:b.source,referrer:b.referrer,address:b.address,industry:b.industry,product:b.product}:{}), firstContact: today(), stage: 'new', followupCount: 0, readiness: 'cold', technicalId: null, devices: [] };
+      const c = { ...registration(b,{},buyerId), ...(buyerId?{buyerId,company:b.company,position:b.position,source:b.source,referrer:b.referrer,address:b.address,industry:b.industry,product:b.product}:{}), stage: 'new', followupCount: 0, readiness: 'cold', technicalId: null, devices: [] };
       const id = Number(db.prepare('INSERT INTO customers(data,created,updated) VALUES(?,?,?)').run(JSON.stringify(c), now(), now()).lastInsertRowid);
       event(id, u.id, 'ثبت متقاضی خرید', `پرونده ایجاد شد؛ مسئول فروش: ${users().find(member => member.id === c.salesId).name}\n${c.registrationNotes}`);
       task(id, c.salesId, 'discovery', 'تماس اولیه و نیازسنجی', c.firstContact);
@@ -108,9 +110,11 @@ export function createWorkflow(db) {
           const salesId=member(row.salesId,'sales')||(u.role==='sales'?u.id:null);
           if(u.role==='sales'&&salesId!==u.id)fail('ورود فقط برای پرونده‌های خودتان مجاز است.',403);
           if(kind==='buyers'){
-            const duplicate=db.prepare("SELECT id FROM buyers WHERE json_extract(data,'$.name')=? AND coalesce(json_extract(data,'$.phone'),'')=? AND coalesce(json_extract(data,'$.company'),'')=? AND coalesce(json_extract(data,'$.address'),'')=?").get(text(row.name),phone(row.phone),text(row.company),text(row.address));
+            const code=identifier(row.buyerCode);
+            const sameCode=code&&db.prepare("SELECT id FROM buyers WHERE json_extract(data,'$.buyerCode')=?").get(code);
+            const duplicate=sameCode||(!code&&db.prepare("SELECT id FROM buyers WHERE json_extract(data,'$.name')=? AND coalesce(json_extract(data,'$.phone'),'')=? AND coalesce(json_extract(data,'$.company'),'')=? AND coalesce(json_extract(data,'$.address'),'')=?").get(text(row.name),phone(row.phone),text(row.company),text(row.address)));
             if(duplicate){skipped++;continue;}
-            store.saveBuyer(u,null,{...row,phone:phone(row.phone),salesId});added++;continue;
+            store.saveBuyer(u,null,{...row,phone:phone(row.phone),salesId},true);added++;continue;
           }
           if(db.prepare("SELECT id FROM customers WHERE json_extract(data,'$.phone')=?").get(phone(row.phone))){skipped++;continue;}
           const created=createLead(u,{...row,salesId}).customer,c=customer(created.id);
@@ -148,7 +152,16 @@ export function createWorkflow(db) {
   }
 
   function editCustomer(u, id, b) {
-    return transaction(() => { const c = customer(id); salesAccess(u, c); const next = registration(b, c); save(next); store.audit(u,'متقاضی',id,'ویرایش ثبت اولیه',c,next); event(id, u.id, 'ویرایش اطلاعات', 'اطلاعات ثبت اولیه به‌روز شد؛ مسئول فروش ثابت ماند.'); return { customer: customer(id) }; });
+    return transaction(()=>{
+      const previous=customer(id);salesAccess(u,previous);
+      const next=registration(b,previous);
+      if(next.firstContact!==previous.firstContact){
+        db.prepare("UPDATE tasks SET due=? WHERE customer_id=? AND kind='discovery' AND state='open' AND due=?").run(next.firstContact,id,previous.firstContact);
+      }
+      save(next);store.audit(u,'متقاضی',id,'ویرایش ثبت اولیه',previous,next);
+      event(id,u.id,'ویرایش اطلاعات','اطلاعات ثبت اولیه به‌روز شد.');
+      return {customer:customer(id)};
+    });
   }
   function discovery(c, b) {
     for (const key of ['messengerNumber','messengerType','company','address','position','industry','product','source','referrer','readiness']) if (b[key] !== undefined) c[key] = text(b[key]);
@@ -246,7 +259,7 @@ export function createWorkflow(db) {
         } else if (t.kind === 'followup') {
           c.followupCount += 1;
           if (b.readiness !== undefined) { if (!['cold','warm','hot'].includes(b.readiness)) fail('آمادگی خرید معتبر نیست.'); c.readiness = b.readiness; }
-          if (b.purchaseDate) c.purchaseDate = date(b.purchaseDate);
+
           c.stage = c.followupCount >= 4 ? 'longterm' : 'followup';
           task(id, c.salesId, 'followup', c.followupCount >= 4 ? 'پیگیری بلندمدت' : `تماس پیگیری ${c.followupCount + 1} از ۴`, due(), c.followupCount + 1);
         } else if (t.kind === 'technical') {
@@ -276,7 +289,7 @@ export function createWorkflow(db) {
   function recordStage(u,c,b,t) {
     const row=db.prepare('SELECT id FROM events WHERE customer_id=? ORDER BY id DESC LIMIT 1').get(c.id);
     const {attachment, ...raw}=b;
-    const details=Object.fromEntries(Object.entries(raw).filter(([k])=>['type','note','actualDate','result','readiness','nextDate','scheduledDate','time','quoteStatus','quoteNumber','sentDate','meetingResult','outcome'].includes(k)));
+    const details=Object.fromEntries(Object.entries(raw).filter(([k])=>['type','note','actualDate','result','readiness','nextDate','scheduledDate','time','quoteStatus','quoteNumber','sentDate','signed','meetingResult','outcome'].includes(k)));
     details.kind=b.type==='complete'?t.kind:b.type;
     if(t)details.taskId=t.id;
     if(b.type==='complete')details.actualDate=b.actualDate||today();
@@ -290,6 +303,10 @@ export function createWorkflow(db) {
     }
     if(b.type==='reschedule')details.nextTask=t.id;
     else if(b.nextDate)details.nextTask=activeTask(c.id,t?.kind==='discovery'&&b.result!=='success'?'discovery':'followup')?.id;
+    if(details.nextTask&&['discovery','followup'].includes(t?.kind)&&b.type==='complete'){
+      details.nextSubject=text(b.nextSubject,500);
+      db.prepare('UPDATE tasks SET subject=? WHERE id=?').run(details.nextSubject,details.nextTask);
+    }
     if(['visit','contract'].includes(b.type))details.scheduledTask=activeTask(c.id,b.type)?.id;
     if(b.type==='quote'&&b.quoteStatus==='sent')details.sendNumber=c.quoteCount;
     db.prepare('UPDATE events SET details=? WHERE id=?').run(JSON.stringify(details),row.id);
@@ -309,10 +326,12 @@ export function createWorkflow(db) {
     const note=text(b.note,10000);if(!note)fail('توضیحات را وارد کنید.');
     if(d.discovery) {
       const last=c.readiness;
-      discovery(c,b);
+      discovery(c,{...b,devices:b.devices??c.devices});
       c.readiness=last;
     }
     if(d.actualDate&&b.actualDate){d.actualDate=date(b.actualDate);if(d.actualDate>today())fail('تاریخ انجام در آینده است.');}
+    const observation=c.readinessHistory?.find(h=>h.eventId===e.id);
+    if(observation&&b.actualDate)observation.day=d.actualDate;
     if(b.readiness && (d.readiness||d.discovery||d.kind==='followup')){
       if(!['cold','warm','hot'].includes(b.readiness))fail('آمادگی خرید معتبر نیست.');
       d.readiness=b.readiness;
@@ -323,6 +342,11 @@ export function createWorkflow(db) {
     }
     if(d.nextTask&&b.nextDate && b.nextDate!==d.nextDate){d.nextDate=date(b.nextDate);if(d.actualDate&&d.nextDate<d.actualDate)fail('تاریخ پیگیری قبل از تماس است.');
       db.prepare("UPDATE tasks SET due=? WHERE id=? AND state IN ('open','paused')").run(d.nextDate,d.nextTask);}
+    if(d.nextTask&&b.nextSubject!==undefined){
+      d.nextSubject=text(b.nextSubject,500);
+      const latest=db.prepare("SELECT max(id) AS id FROM events WHERE customer_id=? AND json_extract(details,'$.nextTask')=? AND json_extract(details,'$.kind') IN ('followup','discovery')").get(c.id,d.nextTask);
+      if(latest.id===e.id)db.prepare("UPDATE tasks SET subject=? WHERE id=? AND state IN ('open','paused')").run(d.nextSubject,d.nextTask);
+    }
     if(d.scheduledTask && b.time!==undefined){if(b.time&&!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.time))fail('ساعت جلسه معتبر نیست.');d.time=b.time;}
     if(d.scheduledTask && b.scheduledDate){d.scheduledDate=date(b.scheduledDate);db.prepare('UPDATE tasks SET due=? WHERE id=?').run(d.scheduledDate,d.scheduledTask);}
     if(d.kind==='quote'){
@@ -437,6 +461,7 @@ export function createWorkflow(db) {
       db.exec('PRAGMA user_version=3');
     }
     if(db.prepare('PRAGMA user_version').get().user_version<4)installFinance(db);
+    if(db.prepare('PRAGMA user_version').get().user_version<5)installMachines(db);
     db.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_followup ON tasks(customer_id) WHERE kind='followup' AND state IN ('open','paused')");
   });
   weekly=weeklyTracker(db);

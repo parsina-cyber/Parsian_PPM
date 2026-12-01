@@ -153,10 +153,10 @@ test('legacy upgrade backs up data, keeps history and assignment, merges media a
   const actor={cookie:login.cookie};let s=await snapshot(f,actor);const c=s.customers[0];
   assert.equal(c.salesId,2);assert.equal(c.discoveryNotes,'یادداشت قدیمی');assert.equal(c.devices[0].tonnage,'۲۵۰');assert.equal(s.tasks.filter(t=>t.kind==='followup'&&t.state==='open').length,1);assert.equal(s.tasks.filter(t=>t.kind==='introduction'&&t.state==='open').length,1);
   assert.equal((await f.req('customers/1/events','GET',undefined,actor.cookie)).data.events[0].note,'تاریخچه محفوظ');
-  const backups=readdirSync(f.dir).filter(n=>n.includes('.before-v4-')&&n.endsWith('.bak'));assert.equal(backups.length,1);
+  const backups=readdirSync(f.dir).filter(n=>n.includes('.before-v5-')&&n.endsWith('.bak'));assert.equal(backups.length,1);
   const backup=new DatabaseSync(join(f.dir,backups[0]),{readOnly:true});assert.equal(backup.prepare('SELECT role FROM users WHERE id=1').get().role,'admin');assert.equal(backup.prepare("SELECT count(*) AS n FROM tasks WHERE kind='followup' AND state='open'").get().n,2);backup.close();
   const db=new DatabaseSync(f.dbPath);assert.throws(()=>db.prepare('INSERT INTO tasks(customer_id,owner_id,kind,title,due,state,round,created) VALUES(?,?,?,?,?,?,?,?)').run(1,2,'followup','تکراری',later,'open',5,day),/UNIQUE/);db.close();
-  await f.restart();assert.equal(readdirSync(f.dir).filter(n=>n.includes('.before-v4-')&&n.endsWith('.bak')).length,1);s=await snapshot(f,actor);assert.equal(s.customers[0].salesId,2);assert.equal(s.tasks.length,4);
+  await f.restart();assert.equal(readdirSync(f.dir).filter(n=>n.includes('.before-v5-')&&n.endsWith('.bak')).length,1);s=await snapshot(f,actor);assert.equal(s.customers[0].salesId,2);assert.equal(s.tasks.length,4);
 });
 
 test('prospect to buyer, repeat purchase, completion tasks, audit and read-only management',async t=>{
@@ -180,10 +180,11 @@ test('prospect to buyer, repeat purchase, completion tasks, audit and read-only 
  assert.equal((await act(f,p.salesA,lead.id,{type:'close',outcome:'won',note:'امضا'})).status,200);
  s=await snapshot(f,director);let buyer=s.buyers[0];assert.equal(buyer.company,'شرکت نمونه');assert.equal(buyer.contracts.length,1);
  assert.equal(s.tasks.filter(t=>t.kind==='profile'&&t.state==='open').length,1);
- const contract={signed:day,delivery:later,actualDelivery:'',devices:[{tonnage:160,technicalFeatures:'سروو',build:'standard'}],payment:'نقد',rate:0,total:100,collected:100};
+ const contract={signed:day,delivery:later,actualDelivery:'',devices:[{tonnage:160,model:'پرس',serial:'T-160'}],payment:'نقد',rate:0,total:100,collected:100};
  const path='buyers/'+buyer.id;
  assert.equal((await f.req(path+'/contracts/'+buyer.contracts[0].id,'PUT',contract,director.cookie)).status,403);
  assert.equal((await f.req(path+'/contracts/'+buyer.contracts[0].id,'PUT',contract,p.salesA.cookie)).status,200);
+ assert.equal((await f.req(path,'PUT',{buyerCode:'C-42'},p.salesA.cookie)).status,200);
  assert.equal((await snapshot(f,p.salesA)).tasks.filter(t=>t.kind==='profile'&&t.state==='open').length,0);
  const again=await f.req(path+'/repeat','POST',{},p.salesA.cookie);assert.equal(again.status,200,JSON.stringify(again.data));assert.notEqual(again.data.customer.id,lead.id);
  assert.equal((await f.req(path+'/repeat','POST',{},p.salesA.cookie)).status,409);
@@ -243,7 +244,7 @@ test('v2 signed prospects gain one buyer and completion task without losing the 
    assert.equal(s.tasks.filter(t=>t.kind==='profile'&&t.state==='open').length,1);
    if(!i)await f.restart();
  }
- assert.equal(readdirSync(f.dir).filter(n=>n.includes('.before-v4-')).length,1);
+ assert.equal(readdirSync(f.dir).filter(n=>n.includes('.before-v5-')).length,1);
 });
 
 test('manager reschedules a technical action while the applicant awaits the technical response', async t=>{
@@ -256,31 +257,31 @@ test('manager reschedules a technical action while the applicant awaits the tech
  assert.equal((await snapshot(f,p.technical)).tasks.find(t=>t.id===task.id).due,later);
 });
 
-test('buyer financial records, delivery, custom machines, cheque collections, fund dates and protected files', async t=>{
+test('buyer financial records, delivery, machine identification, cheque collections, fund dates and protected files', async t=>{
   const f=await fixture(t),p=await team(f);
   const send=(path,body,method='POST',actor=p.manager)=>f.req(path,method,body,actor.cookie);
   const {data:b,status}=await send('buyers',{name:'خریدار قدیمی',address:'تهران'});
   assert.equal(status,200);const base='buyers/'+b.id;
   assert.equal((await snapshot(f,p.manager)).buyers[0].salesId,null);
   assert.equal((await send('buyers',{name:'خریدار'})).status,400);
-  const contract={signed:'2024-03-20',delivery:'2024-04-10',accessories:'خشک‌کن',devices:[{tonnage:160,technicalFeatures:'سروو',build:'custom',customization:'کنترل ویژه'}],
+  const contract={signed:'2024-03-20',delivery:'2024-04-10',accessories:'خشک‌کن',devices:[{tonnage:160,model:'پرس',serial:'تست-۱۶۰'}],
     payment:'چکی',total:110000,advance:10000,advanceDate:'2024-03-20',initialCost:50000,rate:10,
     checks:[{amount:100000,issued:'2024-03-20',due:'2025-03-20',status:'unpaid',serial:'00037'}],
     attachment:{name:'قرارداد.pdf',data:Buffer.from('test contract').toString('base64')}};
   const collection=base+'/contracts';
-  assert.equal((await send(collection,{...contract,devices:[{...contract.devices[0],customization:''}]})).status,400);
+  assert.equal((await send(collection,{...contract,devices:[{...contract.devices[0],serial:''}]})).status,400);
   assert.equal((await send(collection,{...contract,advance:120})).status,400);
   assert.equal((await send(collection,contract,'POST',p.salesB)).status,403);
   const created=await send(collection,contract);assert.equal(created.status,200,JSON.stringify(created.data));
   const path=collection+'/'+created.data.id;
   async function current(){return (await snapshot(f,p.manager)).buyers.find(x=>x.id===b.id);}
   let k=(await current()).contracts[0];
-  assert.equal(k.summary.received,10000);assert.equal(k.summary.outstanding,100000);assert.equal(k.summary.present,50909);
+  assert.equal(k.summary.received,10000);assert.equal(k.summary.outstanding,100000);assert.equal(k.summary.present,100909);
   const filePath=f.base+'/api/record-files/'+k.file.id;
   assert.equal(await (await fetch(filePath,{headers:{Cookie:p.manager.cookie}})).text(),'test contract');
   assert.equal((await fetch(filePath,{headers:{Cookie:p.salesB.cookie}})).status,403);
-  assert.equal((await send(path+'/delivery',{actualDelivery:'2024-04-11'},'PUT')).status,400);
-  assert.equal((await send(path+'/delivery',{actualDelivery:'2024-04-11',delayReason:'انتظار قطعه'},'PUT')).status,200);
+  assert.equal((await send(path+'/delivery',{actualDelivery:'2024-04-17'},'PUT')).status,400);
+  assert.equal((await send(path+'/delivery',{actualDelivery:'2024-04-17',delayReason:'انتظار قطعه'},'PUT')).status,200);
   contract.checks[0].status='cleared';delete contract.attachment;
   assert.equal((await send(path,{...contract,revision:k.revision},'PUT')).status,409);
   assert.equal((await send(path,contract,'PUT')).status,200);
@@ -297,14 +298,14 @@ test('buyer financial records, delivery, custom machines, cheque collections, fu
   assert.equal((await send(base+'/services',{type:'گارانتی'})).status,200);
   assert.equal((await send(base+'/services',{...contract,type:'سرویس قطعه'})).status,200);
   assert.equal((await current()).services[0].summary.received,110000);
-  await f.restart();assert.equal((await current()).contracts[0].actualDelivery,'2024-04-11');
+  await f.restart();assert.equal((await current()).contracts[0].actualDelivery,'2024-04-17');
 });
 
 test('spreadsheet import rolls back all rows on error, preserves assignment, skips duplicates and starts work',async t=>{
   const f=await fixture(t),p=await team(f);
   const importRows=(kind,rows,u=p.manager)=>f.req('import/'+kind,'POST',{rows},u.cookie);
-  const row={name:'مشتری نمونه',address:'یزد'};
-  assert.equal((await importRows('buyers',[row,{...row,address:''}])).status,400);
+  const row={name:'مشتری نمونه'};
+  assert.equal((await importRows('buyers',[row,{...row,name:''}])).status,400);
   assert.equal((await snapshot(f,p.manager)).buyers.length,0);
   assert.deepEqual((await importRows('buyers',[row,row])).data,{added:1,skipped:1});
   const lead={name:'متقاضی',phone:'۰۹۱۲۳۴۵۶۷۸۹',salesId:p.salesA.username,stage:'technical',technicalId:p.technical.username,company:'شرکت نمونه',nextDate:later};
@@ -318,4 +319,56 @@ test('fund maturities use Persian months and cap an unavailable day at month end
   const {fundSchedule}=await import('../public/fund.js');
   assert.deepEqual(fundSchedule(10001,'2023-12-21'),{advance:3000,balance:7001,due:'2024-03-19'});
   assert.equal(fundSchedule(10000,'2024-03-20').due,'2024-06-21');
+});
+
+test('serial profiles share contract and service data, protect attachments and enforce the seven-day delivery boundary',async t=>{
+  const f=await fixture(t),p=await team(f);
+  const write=(path,data,method='POST',actor=p.manager)=>f.req(path,method,data,actor.cookie);
+  const customer=await write('buyers',{name:'کارخانه نمونه',address:'تهران',buyerCode:'C-۰۱',contacts:[{name:'فرد نمونه',position:'مدیر تولید'}]});
+  assert.equal(customer.status,200);
+  const bid=customer.data.id,base='buyers/'+bid;
+  assert.equal((await write('buyers',{name:'دوم',address:'یزد',buyerCode:'c-01'})).status,409);
+  const contract={signed:'2024-01-01',delivery:'2024-03-01',devices:[{model:'پرس اول',serial:'sn-۰۰۱',tonnage:160}],payment:'نقد',rate:0,total:120};
+  const first=await write(base+'/contracts',contract);
+  assert.equal(first.status,200);
+  const contractPath=base+'/contracts/'+first.data.id;
+  const state=async()=>(await snapshot(f,p.manager)).buyers.find(b=>b.id===bid);
+  const machine=(await state()).machines[0],machinePath=base+'/machines/'+machine.id;
+  assert.equal(machine.serial,'SN-001');assert.equal(machine.contractId,first.data.id);
+  assert.equal((await write(base+'/contracts',contract)).status,400);
+  const updated={...machine,model:'پرس اصلاح‌شده',year:'۱۴۰۳',started:'2024-03-01',technicalNotes:'توضیح فنی'};
+  assert.equal((await write(machinePath,updated,'PUT')).status,200);
+  assert.equal((await write(machinePath,updated,'PUT')).status,409);
+  assert.equal((await state()).contracts[0].devices[0].model,updated.model);
+  const service={type:'تعمیر',machineId:machine.id,failureLocation:'پمپ',failureType:'افت فشار',failureCause:'آب‌بندی',technician:'الف',coordinator:'ب',requested:'2024-03-01',finished:'2024-03-03'};
+  assert.equal((await write(base+'/services',service)).status,200);
+  const attachment={name:'نقشه.pdf',data:Buffer.from('synthetic drawing').toString('base64')};
+  for(const kind of ['drawing','drawing','warranty'])assert.equal((await write(machinePath+'/files',{kind,attachment})).status,200);
+  const buyer=await state();
+  assert.equal(buyer.contacts[0].position,'مدیر تولید');assert.equal(buyer.buyerCode,'C-01');
+  assert.equal(buyer.services[0].machineId,machine.id);assert.equal(buyer.services[0].failureCause,'آب‌بندی');
+  assert.equal(buyer.machines[0].files.length,3);
+  assert.equal((await fetch(f.base+'/api/record-files/'+buyer.machines[0].files[0].id,{headers:{Cookie:p.salesB.cookie}})).status,403);
+  const second=await write('buyers',{name:'خریدار دیگر',address:'یزد'});
+  assert.equal((await write('buyers/'+second.data.id+'/services',service)).status,404);
+  assert.equal((await write(contractPath+'/delivery',{actualDelivery:'2024-03-07'},'PUT')).status,200);
+  assert.equal((await write(contractPath,{...contract,devices:buyer.contracts[0].devices},'PUT')).status,200);
+  assert.equal((await write(contractPath+'/delivery',{actualDelivery:'2024-03-08'},'PUT')).status,400);
+});
+
+test('selected contact dates and next call subjects survive registration, discovery and corrections',async t=>{
+  const f=await fixture(t),p=await team(f);
+  const {data:{customer:c}}=await f.req('customers','POST',{name:'اوّل',phone:'09123456111',salesId:p.salesA.id,firstContact:'2024-04-01'},p.manager.cookie);
+  await f.req('customers/'+c.id,'PUT',{firstContact:'2024-04-03'},p.manager.cookie);
+  const task=(await snapshot(f,p.manager)).tasks.find(x=>x.customer_id===c.id);
+  assert.equal(task.due,'2024-04-03');
+  const result=await act(f,p.salesA,c.id,{type:'complete',taskId:task.id,result:'success',actualDate:'2024-04-04',nextDate:'2024-04-11',nextSubject:'نمونه قالب',note:'تماس',industry:'تولید',product:'قطعه',source:'',readiness:'warm',devices:[{tonnage:160}]});
+  assert.equal(result.status,200,JSON.stringify(result.data));
+  const events=(await f.req('customers/'+c.id+'/events','GET',undefined,p.manager.cookie)).data.events;
+  const e=events.find(e=>e.details.discovery);
+  assert.equal(e.details.actualDate,'2024-04-04');
+  assert.equal((await act(f,p.salesA,c.id,{type:'editStage',eventId:e.id,actualDate:'2024-04-05',nextSubject:'پرس',source:'سایر',note:'اصلاح تماس'})).status,200);
+  const s=await snapshot(f,p.manager);
+  assert.equal(s.customers[0].readinessHistory[0].day,'2024-04-05');
+  assert.equal(s.tasks.find(t=>t.id===e.details.nextTask).subject,'پرس');
 });

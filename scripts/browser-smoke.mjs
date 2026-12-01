@@ -28,7 +28,7 @@ try{
   async function signIn(username){await post('logout',{});await page.goto(base);await page.locator('#auth-form [name=username]').fill(username);await page.locator('#auth-form [name=password]').fill(pass);await page.locator('#auth-form .primary').click();await page.locator('nav').waitFor();}
   await signIn('secretary');
   assert.equal(await page.locator('nav button').count(),1);assert.equal(await page.locator('nav button').innerText(),'ثبت متقاضی خرید جدید');
-  assert.deepEqual(await page.locator('#customer-form [name]').evaluateAll(els=>els.map(e=>e.name)),['name','phone','salesId','registrationNotes']);
+  assert.deepEqual(await page.locator('#customer-form [name]').evaluateAll(els=>els.map(e=>e.name)),['name','phone','firstContact','salesId','registrationNotes']);
   await page.locator('#customer-form [name=name]').fill('محمد کریمی');await page.locator('#customer-form [name=phone]').fill('۰۹۱۲۱۲۳۴۵۶۷');await page.locator('#customer-form [name=salesId]').selectOption(String(sales.id));await page.locator('[name=registrationNotes]').fill('درخواست مشاوره برای خرید دستگاه');await shot('secretary');await page.locator('#customer-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('P-00001'));
   assert.equal(await page.locator('#modal').isVisible(),false);assert.equal((await state()).customers.length,0);
   await signIn('sales');await page.locator('.customer-link').first().click();await page.locator('.customer-profile h2').waitFor();
@@ -51,7 +51,7 @@ try{
   await signIn('second');assert.equal((await state()).customers.length,0);assert.equal(await page.locator('.customer-link').count(),0);
   await signIn('manager');assert.equal((await state()).customers.length,1);await page.locator('.customer-link').first().click();await page.locator('.customer-profile h2').waitFor();assert.ok((await page.locator('.detail-aside').innerText()).includes('سارا احمدی'));await page.getByRole('button',{name:'بستن',exact:true}).click();
   await page.getByRole('button',{name:'متقاضیان خرید',exact:true}).click();const download=page.waitForEvent('download');await page.getByRole('button',{name:'خروجی CSV'}).click();await download;
-  await shot('manager-dashboard');await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'متقاضی خرید جدید'}).click();assert.deepEqual(await page.locator('#customer-form [name]').evaluateAll(els=>els.map(e=>e.name)),['name','phone','salesId','registrationNotes']);await shot('mobile-registration');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await shot('manager-dashboard');await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'متقاضی خرید جدید'}).click();assert.deepEqual(await page.locator('#customer-form [name]').evaluateAll(els=>els.map(e=>e.name)),['name','phone','firstContact','salesId','registrationNotes']);await shot('mobile-registration');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.getByRole('button',{name:'بستن',exact:true}).click();
   await page.setViewportSize({width:1280,height:900});
   await signIn('sales');await page.locator('.customer-link').first().click();
@@ -74,6 +74,11 @@ try{
   assert.ok((await page.locator('#modal').innerText()).includes('شرکت آزمایشی'));
   await page.locator('[data-action=contract-edit]').click();
   await page.keyboard.press('Escape');await page.locator('[data-action=contract-edit]').click();
+  let machineNo=0;
+  for(const row of await page.locator('#device-rows .device-row').all()){
+    await row.locator('[name=deviceModel]').fill('مدل آزمون');
+    await row.locator('[name=deviceSerial]').fill('SN-'+(++machineNo));
+  }
   const signed=await page.locator('[name=signed]').inputValue();
   await page.locator('[name=delivery]').fill(signed);await page.locator('[name=payment]').selectOption('نقد');await page.locator('[name=total]').fill('1000');await page.locator('[name=rate]').fill('10');
   await page.locator('#record-form [type=submit]').click();
@@ -127,7 +132,22 @@ try{
   await page.locator('[name=sheet]').setInputFiles({name:'leads.csv',mimeType:'text/csv',buffer:Buffer.from('نام,شماره تماس,کارشناس فروش\r\nمتقاضی اکسل,۰۹۱۲۱۲۳۴۸۸۸,sales')});
   await page.locator('#record-form [type=submit]').click();await page.locator('#modal').waitFor({state:'hidden'});
   assert.ok((await state()).customers.some(c=>c.name==='متقاضی اکسل'));
-  assert.deepEqual(errors,[]);console.log('PASS: five role interfaces, repeat purchases, buyer contracts, author-only stage correction, quote file, reports and management audit, four-field registration, immutable ownership, two device prices, single discovery note, merged content, technical handoff, no next-action fields, Jalali calendar, finance, fund receipts, native XLSX and CSV imports, CSV round trip and mobile.');
+  await page.setViewportSize({width:1280,height:840});
+  await page.locator('[data-page=machines]').click();await page.getByRole('button',{name:'SN-1',exact:true}).click();
+  await page.locator('[data-action=machine-edit]').click();
+  await page.locator('[name=year]').fill('۱۴۰۴');await page.locator('[name=started]').fill(signed);
+  await page.locator('[name=technicalNotes]').fill('نقشه به‌روز');await page.locator('#record-form [type=submit]').click();
+  await page.locator('[data-action=machine-file]').click();
+  await page.locator('[name=upload]').setInputFiles({name:'drawing.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-test drawing')});
+  await page.locator('#record-form [type=submit]').click();await page.getByRole('link',{name:/drawing.pdf/}).waitFor();
+  await page.locator('[data-action=service-new]').click();
+  await page.locator('[name=type]').fill('تعمیر پمپ');await page.locator('[name=failureType]').fill('افت فشار');
+  await page.locator('#record-form [type=submit]').click();await page.locator('#modal').getByText('افت فشار',{exact:true}).waitFor();
+  await page.locator('#modal [data-action=buyer]').click();
+  await page.locator('.buyer-profile').getByText('افت فشار',{exact:true}).waitFor();
+  assert.ok(!(await page.locator('.buyer-profile').innerText()).includes('روند آمادگی خرید'));
+  await page.getByRole('button',{name:'بستن',exact:true}).click();
+  assert.deepEqual(errors,[]);console.log('PASS: five role interfaces, repeat purchases, buyer contracts, author-only stage correction, quote file, reports and management audit, editable first contact, immutable ownership, two device prices, single discovery note, merged content, technical handoff, no next-action fields, Jalali calendar, finance, fund receipts, native XLSX and CSV imports, CSV round trip, linked machine profiles, drawings, service history and mobile.');
 }finally{
   await browser?.close();if(server.exitCode===null){const done=new Promise(resolve=>server.once('exit',resolve));server.kill();await done;}rmSync(dir,{recursive:true,force:true});
 }

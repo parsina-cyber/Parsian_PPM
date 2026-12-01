@@ -51,7 +51,16 @@ try {
   await create('customers', {
     name: 'متقاضی نمونه', phone: '00000000001', salesId: sales.id, registrationNotes: 'پرونده آزمایشی',
   });
-  await create('buyers', { name: 'مشتری نمونه', address: 'نشانی آزمایشی' });
+  const buyer = await create('buyers', {
+    name: 'مشتری نمونه', address: 'نشانی آزمایشی', buyerCode: 'DEMO-01', salesId: sales.id,
+    contacts: [{ name: 'همکار نمونه', position: 'مسئول تولید' }],
+  });
+  const machine = await create(`buyers/${buyer.id}/machines`, {
+    model: 'پرس نمونه', serial: 'DEMO-160', tonnage: 160, year: '۱۴۰۴', technicalNotes: 'دستگاه آزمایشی',
+  });
+  await create(`buyers/${buyer.id}/services`, {
+    machineId: machine.id, type: 'بازدید دوره‌ای', technician: 'تکنسین نمونه', description: 'سرویس آزمایشی',
+  });
 
   console.log('Preview ready at %s | username: preview-manager | password: %s', local, password);
   const [code] = await exited;

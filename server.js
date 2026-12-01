@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, data
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), owner_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, title TEXT NOT NULL, due TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', round INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), user_id INTEGER NOT NULL REFERENCES users(id), type TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL);`);
 // Preserve the pre-upgrade database on existing installations before migrating business data.
-if (db.prepare('PRAGMA user_version').get().user_version < 4 && db.prepare('SELECT count(*) AS n FROM users').get().n) {
-  const backupPath = dbPath + '.before-v4-' + Date.now() + '.bak';
+if (db.prepare('PRAGMA user_version').get().user_version < 5 && db.prepare('SELECT count(*) AS n FROM users').get().n) {
+  const backupPath = dbPath + '.before-v5-' + Date.now() + '.bak';
   await backup(db, backupPath); chmodSync(backupPath, 0o600);
 }
 const workflow = createWorkflow(db);
@@ -53,7 +53,7 @@ function createUser(b) {
 async function api(req,res,path) {
   const method=req.method;
   if (!['GET','HEAD'].includes(method) && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) fail('مبدأ درخواست معتبر نیست.',403);
-  if (path==='/api/session' && method==='GET') { const u=session(req); return {version:'3.2.0',user:u?safeUser(u):null,needsSetup:!db.prepare('SELECT id FROM users LIMIT 1').get()}; }
+  if (path==='/api/session' && method==='GET') { const u=session(req); return {version:'3.3.0',user:u?safeUser(u):null,needsSetup:!db.prepare('SELECT id FROM users LIMIT 1').get()}; }
   if (path==='/api/setup' && method==='POST') {
     const b=await body(req); rateLimit(req);
     return workflow.transaction(()=>{if(workflow.users().length)fail('راه‌اندازی اولیه قبلاً انجام شده است.',409);return login(res,createUser({...b,role:'manager'}));});
@@ -114,6 +114,12 @@ async function api(req,res,path) {
   }
   if(method==='POST'&&['/api/import/buyers','/api/import/leads'].includes(path))return workflow.importRows(user,path.split('/').pop(),(await body(req,7000000)).rows);
   if(path==='/api/buyers' && method==='POST')return workflow.writeBuyer(user,null,await body(req));
+  const machine=path.match(/^\/api\/buyers\/(\d+)\/machines(?:\/(\d+))?(\/files)?$/);
+  if(machine){
+    const bid=Number(machine[1]),mid=Number(machine[2])||null;
+    if(machine[3]&&mid&&method==='POST')return workflow.machineFile(user,bid,mid,await body(req,7100000));
+    if(!machine[3]&&method===(mid?'PUT':'POST'))return workflow.writeMachine(user,bid,mid,await body(req));
+  }
   const delivery=path.match(/^\/api\/buyers\/(\d+)\/contracts\/(\d+)\/delivery$/);
   if(delivery&&method==='PUT')return workflow.delivery(user,+delivery[1],+delivery[2],await body(req));
   const receipt=path.match(/^\/api\/record-files\/(\d+)$/);
