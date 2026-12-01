@@ -43,7 +43,11 @@ try{
   await page.locator('[name=note]').fill('توضیحات واحد نیازسنجی');await page.locator('[name=readiness]').selectOption('hot');
   await page.locator('[name=nextDate]').locator('..').getByRole('button').click();await page.locator('#calendar').waitFor();await page.locator('#calendar [data-action=cal-pick]').last().click();
   await shot('discovery-devices');await page.locator('#action-form [type=submit]').click();await page.locator('.customer-profile h2').waitFor();
-  assert.ok((await page.locator('.device-summary').first().innerText()).includes('۵ میلیارد تومان'));assert.equal(await page.locator('.heat-history meter').count(),1);assert.equal(await page.locator('.device-summary').count(),2);let data=await state();assert.equal(data.customers[0].devices[1].quotedPrice,8000);assert.equal(data.tasks.filter(t=>t.state==='open'&&t.kind==='introduction').length,1);
+  assert.ok((await page.locator('.device-summary').first().innerText()).includes('۵ میلیارد تومان'));const history=page.locator('.readiness-history');
+  assert.equal(await history.locator('.badge.hot').innerText(),'گرم');
+  assert.equal(await history.locator('time').count(),1);
+  assert.equal(await page.locator('#modal meter').count(),0);
+  assert.equal(await page.locator('.device-summary').count(),2);let data=await state();assert.equal(data.customers[0].devices[1].quotedPrice,8000);assert.equal(data.tasks.filter(t=>t.state==='open'&&t.kind==='introduction').length,1);
   const id=data.customers[0].id;
   for(const type of ['visit','quote','contract']){await page.locator(`[data-action=action-form][data-type=${type}]`).click();assert.equal(await page.locator('#action-form [name=nextDate]').count(),0);await page.getByRole('button',{name:'بستن',exact:true}).click();await page.locator('.customer-profile h2').waitFor();}
   await page.locator('[data-action=action-form][data-type=technical]').click();assert.equal(await page.locator('#action-form [name=nextDate]').count(),0);await page.locator('[name=technicalId]').selectOption(String(tech.id));await page.locator('[name=note]').fill('بررسی قالب و تناژ مناسب');await page.locator('#action-form [type=submit]').click();await page.locator('.customer-profile h2').waitFor();await page.getByRole('button',{name:'بستن',exact:true}).click();

@@ -53,7 +53,7 @@ function createUser(b) {
 async function api(req,res,path) {
   const method=req.method;
   if (!['GET','HEAD'].includes(method) && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) fail('مبدأ درخواست معتبر نیست.',403);
-  if (path==='/api/session' && method==='GET') { const u=session(req); return {version:'3.3.0',user:u?safeUser(u):null,needsSetup:!db.prepare('SELECT id FROM users LIMIT 1').get()}; }
+  if (path==='/api/session' && method==='GET') { const u=session(req); return {version:'3.3.1',user:u?safeUser(u):null,needsSetup:!db.prepare('SELECT id FROM users LIMIT 1').get()}; }
   if (path==='/api/setup' && method==='POST') {
     const b=await body(req); rateLimit(req);
     return workflow.transaction(()=>{if(workflow.users().length)fail('راه‌اندازی اولیه قبلاً انجام شده است.',409);return login(res,createUser({...b,role:'manager'}));});
